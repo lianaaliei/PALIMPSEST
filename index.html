@@ -515,3 +515,81 @@ P.holo=function(cv){
   }
   requestAnimationFrame(frame);
 };
+
+/* ================= ROUTER ================= */
+var ROUTES=[["","Overview","home"],["lab","Lab","lab"],["archive","Archive","arch"],["guide","Guide","guide"],["projects","Projects","proj"]];
+P.views={};P.built={};
+P.route=function(){
+  var r=location.hash.replace(/^#\/?/,"").split("?")[0]||"";if(!ROUTES.some(function(x){return x[0]===r}))r="";
+  P.cur=r;
+  $("#tabs").innerHTML=ROUTES.map(function(x){return'<a href="#/'+x[0]+'" class="'+(x[0]===r?"on":"")+'">'+x[1]+"</a>"}).join("");
+  $("#mtabs").innerHTML=ROUTES.map(function(x){return'<a href="#/'+x[0]+'" class="'+(x[0]===r?"on":"")+'">'+ic(x[2],20)+"<span>"+x[1]+"</span></a>"}).join("");
+  ROUTES.forEach(function(x){var id="v-"+(x[0]||"home"),el=document.getElementById(id);if(!el){el=document.createElement("section");el.id=id;$("#app").appendChild(el)}
+    if(x[0]===r){el.style.display="";if(!P.built[id]){P.built[id]=true;P.views[x[0]](el)}else if(P.views[x[0]].show)P.views[x[0]].show(el)}else el.style.display="none"});
+  window.scrollTo(0,0);document.title=(r?r.charAt(0).toUpperCase()+r.slice(1)+" · ":"")+"PALIMPSEST";
+  if(r==="lab"&&P.labShown)P.labShown();
+};
+window.addEventListener("hashchange",P.route);
+})();
+</script>
+<script>
+(function(){
+"use strict";
+var P=window.PL,$=P.$,$$=P.$$,esc=P.esc,ic=P.ic,E=P.E,toast=P.toast;
+
+var LANGS=[["eng","English"],["enm","Middle English"],["lat","Latin"],["grc","Ancient Greek"],["ell","Greek"],["deu","German"],["frk","German Fraktur"],["fra","French"],["ita","Italian"],["ara","Arabic"],["fas","Persian"],["heb","Hebrew"],["syr","Syriac"]];
+var RTL={ara:1,fas:1,heb:1,syr:1};
+var CH=[["natural","Natural"],["gray","Gray"],["red","Red"],["green","Green"],["blue","Blue"],["ink","Ink"],["pseudo","Pseudo"],["pc2","PC 2"],["pc3","PC 3"]];
+var PRESETS={
+ clean:{name:"Clean scan",p:{ch:"gray",auto:true,flatten:40,denoise:0,clarity:10,sharpen:15,thr:"none"}},
+ faded:{name:"Faded ink",p:{ch:"blue",auto:true,flatten:70,contrast:30,gamma:.8,clarity:25,sharpen:20,thr:"none"}},
+ stained:{name:"Stains & foxing",p:{ch:"gray",auto:true,flatten:90,denoise:1,clarity:15,sharpen:10,thr:"none"}},
+ under:{name:"Hidden undertext",p:{ch:"ink",auto:true,flatten:50,contrast:20,clarity:30,thr:"none"}},
+ ocr:{name:"OCR ready",p:{ch:"gray",auto:true,flatten:80,denoise:1,clarity:10,sharpen:10,thr:"adaptive",sens:30}},
+ reveal:{name:"Pseudocolor",p:{ch:"pseudo",auto:true,contrast:15}}
+};
+var L=P.LAB={p:Object.assign({},E.DEF),rot:0,crop:null,src:null,base:null,name:"",credit:"",lang:"eng",words:[],lines:[],ocr:null,sel:-1,flag:70,overlay:true,heat:false,s:1,tx:0,ty:0,compare:false,cmpX:.5,lens:false,cropMode:false,ocrOn:"enh",psm:"3",projId:null};
+
+function rangeP(el){var mn=+el.min,mx=+el.max;el.style.setProperty("--p",((el.value-mn)/(mx-mn)*100)+"%")}
+function slider(id,label,min,max,step,val,fmt){return'<div class="grp"><div class="lbl"><span>'+label+'</span><output id="o-'+id+'">'+(fmt?fmt(val):val)+'</output></div><input type="range" id="r-'+id+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" aria-label="'+label+'"></div>'}
+
+P.views.lab=function(el){
+  el.innerHTML='<div class="wrap"><div class="mseg seg c3" id="mseg" style="margin-top:10px"><button data-m="enhance">Enhance</button><button data-m="view" class="on">Image</button><button data-m="read">Read</button></div><div class="lab" id="lab" data-m="view">'+
+  '<aside class="side left">'+
+   '<div class="pnl"><header><b>Source</b><span class="mono" style="font-size:10.5px;color:var(--ink3)" id="srcInfo">No image</span></header><div class="bd"><div class="row"><button class="btn pri sm" id="bUp" style="flex:1">'+ic("up",15)+'Upload</button><button class="btn sm" id="bCam" style="flex:1">'+ic("cam",15)+'Camera</button></div><div class="row" style="margin-top:6px"><button class="btn sm ghost" data-sample="letter" style="flex:1">Sample letter</button><button class="btn sm ghost" data-sample="palimpsest" style="flex:1">Sample palimpsest</button></div></div></div>'+
+   '<div class="pnl"><header><b>Presets</b><button class="btn sm ghost" id="bReset">'+ic("reset",14)+'Reset</button></header><div class="bd"><div class="presets" id="presets">'+Object.keys(PRESETS).map(function(k){return'<button data-pre="'+k+'">'+PRESETS[k].name+"</button>"}).join("")+'</div></div></div>'+
+   '<div class="pnl"><header><b>Spectral channel</b></header><div class="bd"><div class="seg c3" id="segCh">'+CH.map(function(c){return'<button data-ch="'+c[0]+'">'+c[1]+"</button>"}).join("")+'</div><p style="font-size:11.5px;color:var(--ink3);margin:8px 0 0" id="chHint"></p></div></div>'+
+   '<div class="pnl"><header><b>Enhancement</b></header><div class="bd">'+
+    slider("bright","Brightness",-50,50,1,0)+slider("contrast","Contrast",-50,100,1,0)+slider("gamma","Gamma",.3,2.5,.05,1,function(v){return(+v).toFixed(2)})+
+    slider("flatten","Background flatten",0,100,1,0,function(v){return v+"%"})+slider("clarity","Local contrast",0,100,1,0)+slider("sharpen","Sharpen",0,100,1,0)+
+    '<div class="grp"><div class="lbl"><span>Denoise</span></div><div class="seg c3" id="segDn"><button data-dn="0">Off</button><button data-dn="1">Light</button><button data-dn="2">Strong</button></div></div>'+
+    '<label class="tog">Auto levels<input type="checkbox" id="tAuto" checked></label><label class="tog">Invert<input type="checkbox" id="tInv"></label></div></div>'+
+   '<div class="pnl"><header><b>Binarize</b></header><div class="bd"><div class="seg" id="segThr"><button data-thr="none">None</button><button data-thr="otsu">Otsu</button><button data-thr="adaptive">Adaptive</button><button data-thr="manual">Manual</button></div><div id="thrOpts" style="margin-top:10px"></div></div></div>'+
+   '<div class="pnl"><header><b>Geometry</b></header><div class="bd">'+slider("rot","Rotation",-15,15,.1,0,function(v){return(+v).toFixed(1)+"°"})+'<div class="row"><button class="btn sm" id="bDeskew" style="flex:1">'+ic("deskew",14)+'Auto deskew</button><button class="btn sm" id="bR90" style="flex:1">'+ic("rot",14)+'90°</button></div><div class="row" style="margin-top:6px"><button class="btn sm" id="bCrop" style="flex:1">'+ic("crop",14)+'Select region</button><button class="btn sm ghost" id="bUncrop" style="flex:1">Full page</button></div></div></div>'+
+   '<div class="pnl"><header><b>Histogram</b></header><div class="bd"><canvas class="hist" id="hist" width="300" height="64"></canvas></div></div>'+
+  '</aside>'+
+  '<div class="pnl viewer"><div class="vbar"><span class="name" id="vName">No document loaded</span><span class="sp" style="flex:1"></span>'+
+   '<button class="ib" id="vCmp" title="Compare original and enhanced" aria-label="Compare">'+ic("split",17)+'</button><button class="ib on" id="vOv" title="Show confidence boxes" aria-label="Confidence boxes">'+ic("layers",17)+'</button><button class="ib" id="vLens" title="Magnifier" aria-label="Magnifier">'+ic("lens",17)+'</button><button class="ib" id="vOut" aria-label="Zoom out">'+ic("minus",17)+'</button><button class="ib" id="vIn" aria-label="Zoom in">'+ic("plus",17)+'</button><button class="ib" id="vFit" aria-label="Fit to screen">'+ic("fit",17)+'</button>'+
+   '<button class="btn pri sm" id="bRead" disabled>'+ic("scan",15)+'Read text</button></div>'+
+   '<div class="stage-wrap" id="sw"><div class="stage" id="stage"><canvas id="cvOrig"></canvas><canvas id="cvProc"></canvas><canvas id="cvOver"></canvas></div><div class="divider" id="div"><span class="l">ORIGINAL</span><span class="r">ENHANCED</span></div><div class="lens" id="lens"><canvas width="340" height="340"></canvas></div><div class="scanline"></div>'+
+   '<div class="drop" id="drop">'+ic("file",44,1.4)+'<h3>Bring a page to the lab</h3><p>Drop a photo or scan of a manuscript here, paste an image, take a photo, or open a document from the archive.</p><div class="row" style="justify-content:center"><button class="btn pri" id="bUp2">'+ic("up",15)+'Choose image</button><a class="btn" href="#/archive">'+ic("arch",15)+'Browse archive</a></div><div class="row" style="justify-content:center"><button class="btn sm ghost" data-sample="letter">Try the damaged letter</button><button class="btn sm ghost" data-sample="palimpsest">Try the palimpsest</button></div></div>'+
+   '<div class="zoomind" id="zi">100%</div><div class="prog" id="prog"><div class="t"><span id="pgT">Preparing</span><span id="pgV">0%</span></div><div class="bar"><i id="pgB"></i></div></div></div></div>'+
+  '<aside class="side right">'+
+   '<div class="pnl"><header><b>Reading</b><span class="mono" style="font-size:10.5px;color:var(--ink3)" id="ocrInfo">Not read yet</span></header><div class="bd">'+
+    '<div class="grp"><div class="lbl"><span>Script &amp; language</span></div><select class="sel" id="sLang">'+LANGS.map(function(l){return'<option value="'+l[0]+'">'+l[1]+"</option>"}).join("")+'</select><select class="sel" id="sLang2" style="margin-top:6px" aria-label="Second language"><option value="">No second language</option>'+LANGS.map(function(l){return'<option value="'+l[0]+'">+ '+l[1]+"</option>"}).join("")+'</select></div>'+
+    '<div class="grp"><div class="lbl"><span>Layout</span></div><div class="seg" id="segPsm"><button data-psm="3">Auto</button><button data-psm="4">Column</button><button data-psm="6">Block</button><button data-psm="11">Sparse</button></div></div>'+
+    '<div class="grp"><div class="lbl"><span>Read from</span></div><div class="seg c2" id="segOn"><button data-on="enh">Enhanced</button><button data-on="orig">Original</button></div></div>'+
+    '<button class="btn pri" id="bRead2" style="width:100%" disabled>'+ic("scan",16)+'Read text</button></div></div>'+
+   '<div class="pnl"><header><b>Confidence</b><span class="mono" style="font-size:10.5px;color:var(--ink3)">flag below <output id="o-flag">70</output>%</span></header><div class="bd"><div class="gauge"><svg width="86" height="86" viewBox="0 0 86 86"><circle cx="43" cy="43" r="36" fill="none" stroke="rgba(120,200,255,.14)" stroke-width="8"/><circle id="gArc" cx="43" cy="43" r="36" fill="none" stroke="var(--cyan)" stroke-width="8" stroke-linecap="round" stroke-dasharray="226" stroke-dashoffset="226" transform="rotate(-90 43 43)" style="transition:stroke-dashoffset .8s,stroke .3s"/></svg><div><div class="big" id="gVal">--</div><small>Reconstruction confidence</small><small id="gRaw" class="mono" style="margin-top:2px"></small></div></div>'+
+    '<div class="kpis"><div><b id="kW">0</b><span>WORDS</span></div><div><b id="kF" style="color:var(--bad)">0</b><span>FLAGGED</span></div><div><b id="kR" style="color:var(--cyan)">0</b><span>RESTORED</span></div></div>'+
+    '<input type="range" id="r-flag" min="30" max="95" step="1" value="70" aria-label="Flag threshold" style="margin-top:12px"><canvas class="hist" id="chist" width="340" height="64" style="margin-top:6px"></canvas>'+
+    '<div class="legend"><span><i style="background:var(--good)"></i>Confident</span><span><i style="background:var(--mid)"></i>Uncertain</span><span><i style="background:var(--bad)"></i>Damaged</span><span><i style="background:var(--cyan)"></i>Restored</span></div></div></div>'+
+   '<div class="pnl" style="flex:1"><header><b>Transcription</b><div class="row"><button class="ib" id="bPrevF" title="Previous flagged word" aria-label="Previous flagged word">'+ic("prev",16)+'</button><button class="ib" id="bNextF" title="Next flagged word" aria-label="Next flagged word">'+ic("next",16)+'</button></div></header><div class="bd"><div class="text" id="text"><div class="empty">'+ic("scan",34,1.5)+'Enhance the page, then press Read text. Every word will be scored, and you can restore damaged words here.</div></div>'+
+    '<div class="wedit" id="wedit"></div>'+
+    '<div id="lowWrap" style="margin-top:12px;display:none"><div class="lbl"><span>Words needing attention</span></div><div class="lowlist" id="low"></div></div>'+
+    '<div class="row noprint" style="margin-top:14px"><button class="btn sm" id="bCopy">'+ic("copy",14)+'Copy</button><button class="btn sm" id="bExp">'+ic("dl",14)+'Export</button><button class="btn sm" id="bSave">'+ic("save",14)+'Save project</button><button class="btn sm" id="bPrint">'+ic("print",14)+'Report</button></div></div></div>'+
+  '</aside></div></div>';
+  wire();
+};
+P.views.lab.show=function(){fit()};
+P.labShown=function(){setTimeout(fit,30)};
