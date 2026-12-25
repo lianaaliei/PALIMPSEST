@@ -733,3 +733,107 @@ function drawOverlay(crop){
   if(crop){x.fillStyle="rgba(2,6,14,.55)";x.fillRect(0,0,c.width,c.height);x.clearRect(crop.x,crop.y,crop.w,crop.h);x.strokeStyle="#37e6ff";x.lineWidth=lw*1.5;x.setLineDash([lw*6,lw*4]);x.strokeRect(crop.x,crop.y,crop.w,crop.h);x.setLineDash([])}
 }
 P.drawOverlay=drawOverlay;
+
+/* ---------- transcript ---------- */
+function drawText(){
+  var t=$("#text");if(!L.words.length){if(L.ocr)t.innerHTML='<div class="empty">No text was found. Try the OCR ready preset, select a smaller region, or change the language.</div>';else if(L.base)t.innerHTML='<div class="empty">'+ic("scan",34,1.5)+'Press Read text to transcribe this page.</div>';$("#lowWrap").style.display="none";return}
+  t.setAttribute("dir",RTL[L.lang]?"rtl":"ltr");
+  var html="",cur=-1;L.words.forEach(function(w,i){if(w.line!==cur){if(cur>=0)html+="</span>";html+='<span class="line">';cur=w.line}html+='<span class="w '+cls(w)+(i===L.sel?" sel":"")+'" data-w="'+i+'" title="'+Math.round(wconf(w))+'% confidence">'+esc(w.state==="gap"?"[...]":w.text)+"</span> "});
+  t.innerHTML=html+"</span>";
+  var low=L.words.map(function(w,i){return[w,i]}).filter(function(a){return a[0].state==="raw"&&a[0].conf<L.flag}).sort(function(a,b){return a[0].conf-b[0].conf}).slice(0,40);
+  $("#lowWrap").style.display=low.length?"":"none";$("#low").innerHTML=low.map(function(a){return'<button data-w="'+a[1]+'" class="'+(a[0].conf>=L.flag-15?"m":"")+'">'+esc(a[0].text)+" <small class=mono style=font-size:10px;opacity:.7>"+Math.round(a[0].conf)+"</small></button>"}).join("");
+}
+P.drawText=drawText;
+document.addEventListener("click",function(e){var w=e.target.closest&&e.target.closest("[data-w]");if(w&&(w.closest("#text")||w.closest("#low")))P.selectWord(+w.dataset.w,false)});
+function stats(){
+  var n=L.words.length,fl=L.words.filter(function(w){return w.state==="raw"&&w.conf<L.flag}).length,rs=L.words.filter(function(w){return w.state==="rest"}).length;
+  $("#kW").textContent=n;$("#kF").textContent=fl;$("#kR").textContent=rs;
+  var arc=$("#gArc"),v=$("#gVal");
+  if(!n){arc.style.strokeDashoffset=226;v.textContent="--";$("#gRaw").textContent="";drawCH();return}
+  var tot=0,wt=0;L.words.forEach(function(w){var len=Math.max(1,w.text.length);tot+=wconf(w)*len;wt+=len});var c=tot/wt;
+  arc.style.strokeDashoffset=226-226*c/100;arc.style.stroke=c>=85?"var(--good)":c>=L.flag?"var(--mid)":"var(--bad)";v.textContent=c.toFixed(1)+"%";v.style.color=c>=85?"var(--good)":c>=L.flag?"var(--mid)":"var(--bad)";
+  $("#gRaw").textContent="raw OCR "+(L.ocr?L.ocr.confidence.toFixed(1):"--")+"%";drawCH();
+}
+P.stats=stats;
+function drawCH(){var c=$("#chist"),x=c.getContext("2d"),b=new Array(10).fill(0);L.words.forEach(function(w){b[Math.min(9,Math.floor(wconf(w)/10))]++});var mx=Math.max.apply(null,b)||1;x.clearRect(0,0,c.width,c.height);for(var i=0;i<10;i++){var h=b[i]/mx*(c.height-14),v=i*10;x.fillStyle=v>=85?"#3ee08f":v+9>=L.flag?"#f5c04a":"#ff5d6c";x.globalAlpha=.85;x.fillRect(i*c.width/10+2,c.height-12-h,c.width/10-4,h)}x.globalAlpha=1;x.fillStyle="#6c7f9f";x.font="9px monospace";x.fillText("0%",2,c.height-2);x.fillText("100%",c.width-26,c.height-2)}
+function jumpFlag(dir){var idx=L.words.map(function(w,i){return i}).filter(function(i){var w=L.words[i];return w.state==="raw"&&w.conf<L.flag});if(!idx.length){toast("No flagged words left");return}var cur=L.sel,next=dir>0?idx.filter(function(i){return i>cur})[0]:idx.filter(function(i){return i<cur}).pop();if(next==null)next=dir>0?idx[0]:idx[idx.length-1];P.selectWord(next,true)}
+P.focusWord=function(i){var w=L.words[i];if(!w)return;var sw=$("#sw"),b=w.bbox,cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2;var ns=Math.max(L.s,Math.min(3,sw.clientWidth*.35/Math.max(40,b.x1-b.x0)));L.s=ns;L.tx=sw.clientWidth/2-cx*ns;L.ty=sw.clientHeight/2-cy*ns;applyT()};
+})();
+</script>
+<script>
+(function(){
+"use strict";
+var P=window.PL,$=P.$,$$=P.$$,esc=P.esc,ic=P.ic,toast=P.toast,L=P.LAB;
+
+/* ================= OCR ================= */
+var ENGINE="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+function loadEngine(){return new Promise(function(res,rej){if(window.Tesseract)return res();var s=document.createElement("script");s.src=ENGINE;s.onload=function(){res()};s.onerror=function(){rej(new Error("engine"))};document.head.appendChild(s)})}
+function prog(on,label,v){var p=$("#prog");p.classList.toggle("on",on);if(!on)return;$("#pgT").textContent=label;$("#pgV").textContent=Math.round(v*100)+"%";$("#pgB").style.width=(v*100)+"%"}
+var STAGE={"loading tesseract core":"Loading reader","initializing tesseract":"Starting reader","loading language traineddata":"Loading script model","initializing api":"Preparing","recognizing text":"Reading text"};
+P.runOCR=function(){
+  if(!L.base||L.busy)return;L.busy=true;
+  var lang=[$("#sLang").value,$("#sLang2").value].filter(function(v,i,a){return v&&a.indexOf(v)===i}).join("+");L.lang=$("#sLang").value;
+  $("#sw").classList.add("scanning");prog(true,"Loading reader",0);$("#bRead").disabled=$("#bRead2").disabled=true;
+  loadEngine().then(function(){
+    if(L.worker&&L.workerLang===lang)return L.worker;
+    var old=L.worker;L.worker=null;if(old)old.terminate();
+    return Tesseract.createWorker(lang,1,{logger:function(m){prog(true,STAGE[m.status]||"Working",m.progress||0)}}).then(function(w){L.worker=w;L.workerLang=lang;return w});
+  }).then(function(w){
+    return w.setParameters({tessedit_pageseg_mode:L.psm,preserve_interword_spaces:"1"}).then(function(){return w.recognize(L.ocrOn==="orig"?$("#cvOrig"):$("#cvProc"))});
+  }).then(function(r){
+    var d=r.data;L.ocr={confidence:d.confidence||0,lang:lang,date:Date.now()};
+    var lines=d.lines||[],lk={},bk=function(b){return b.x0+","+b.y0+","+b.x1+","+b.y1};lines.forEach(function(ln,i){(ln.words||[]).forEach(function(x){lk[bk(x.bbox)]=i})});L.words=(d.words||[]).filter(function(w){return w.text&&w.text.trim()}).map(function(w){var li=lk[bk(w.bbox)];if(li==null){li=-1;lines.forEach(function(ln,i){var cy=(w.bbox.y0+w.bbox.y1)/2;if(li<0&&cy>=ln.bbox.y0&&cy<=ln.bbox.y1&&w.bbox.x0>=ln.bbox.x0-5&&w.bbox.x1<=ln.bbox.x1+5)li=i})}return{text:w.text,orig:w.text,conf:Math.max(0,Math.min(100,w.confidence)),bbox:w.bbox,line:li<0?1e4+Math.round(w.bbox.y0/20):li,sym:(w.symbols||[]).map(function(s){return{t:s.text,c:s.confidence}}),state:"raw",rconf:0}});
+    L.sel=-1;P.drawText();P.drawOverlay();P.stats();P.editor(-1);
+    $("#ocrInfo").textContent=L.words.length+" words · "+lang;
+    toast(L.words.length?"Read "+L.words.length+" words":"No text found. Try another preset or region.");
+    if(innerWidth<=820&&L.words.length){$("#lab").dataset.m="read";$$("#mseg button").forEach(function(x){x.classList.toggle("on",x.dataset.m==="read")})}
+  }).catch(function(e){toast(navigator.onLine===false?"The reader needs a connection the first time. Try again once you're online.":"Reading failed. Try a smaller region or another preset.");console.warn(e)})
+  .then(function(){L.busy=false;$("#sw").classList.remove("scanning");prog(false);$("#bRead").disabled=$("#bRead2").disabled=false});
+};
+
+/* ================= RECONSTRUCTION ================= */
+var LATIN="et in est non ad cum quod qui quae sed ut de ex per a ab esse sunt hoc enim autem si nec atque ac quam etiam tamen vel aut sic ita nunc tunc post ante inter sub super contra propter sine pro apud deus dei deo dominus domini domino christus christi sanctus sancti sancta spiritus pater patris filius filii mater terra caeli caelum homo hominis homines mundi mundus rex regis regem populus populi verbum verba lex legis tempus temporis dies diei annus anni gratia gloria pax vita mors corpus anima amor fides spes caritas omnis omnes omnia magnus magna magnum bonus bona bonum multus multa primus secundus tertius unus duo tres liber libri libro capitulum capitula incipit explicit amen ecclesia episcopus beatus beata beati gens gentes urbs urbis bellum belli partes partem flumen lingua legibus nostra ipsorum appellantur fortissimi provinciae circulus triangulus aequalis radius quadratum numerus".split(" ");
+function lev(a,b){var m=a.length,n=b.length,d=[],i,j;for(i=0;i<=m;i++){d[i]=[i]}for(j=0;j<=n;j++)d[0][j]=j;for(i=1;i<=m;i++)for(j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[m][n]}
+function splitP(t){var m=t.match(/^([^\p{L}\p{N}]*)([\s\S]*?)([^\p{L}\p{N}]*)$/u);return m?{pre:m[1],core:m[2],post:m[3]}:{pre:"",core:t,post:""}}
+function symConf(w){var core=splitP(w.text).core,syms=w.sym.filter(function(s){return/[\p{L}\p{N}]/u.test(s.t)});if(syms.length===core.length)return syms.map(function(s){return s.c});return core.split("").map(function(){return w.conf})}
+function score(w,cand){
+  var core=splitP(w.orig).core.toLowerCase(),c=cand.toLowerCase(),sc=symConf({text:w.orig,sym:w.sym,conf:w.conf}),cost;
+  if(core.length===c.length){cost=0;for(var i=0;i<c.length;i++)if(core[i]!==c[i])cost+=.15+.85*(sc[i]||w.conf)/100}else cost=lev(core,c)*.85;
+  var s=100*(1-cost/Math.max(core.length,c.length,1));return Math.max(5,Math.min(97,s));
+}
+function caseLike(src,c){var core=splitP(src).core;if(core&&core===core.toUpperCase()&&core.length>1)return c.toUpperCase();if(core&&core[0]===core[0].toUpperCase()&&core[0]!==core[0].toLowerCase())return c.charAt(0).toUpperCase()+c.slice(1);return c}
+function suggest(w){
+  var parts=splitP(w.orig),core=parts.core,sc=symConf({text:w.orig,sym:w.sym,conf:w.conf}),pat=core.toLowerCase().split("").map(function(ch,i){return(sc[i]||0)<62?"?":ch}).join("");
+  var pool={},src={};
+  function add(word,from,bonus){word=String(word).toLowerCase();if(!word||word===core.toLowerCase()||!/^[\p{L}'-]+$/u.test(word))return;var s=score(w,word)+(bonus||0);if(!pool[word]||pool[word]<s){pool[word]=s;src[word]=from}}
+  // the document's own confident vocabulary
+  var lex={};L.words.forEach(function(x){if((x.state==="ok"||(x.state==="raw"&&x.conf>=88))&&x!==w){var k=splitP(x.text).core.toLowerCase();if(k.length>1)lex[k]=(lex[k]||0)+1}});
+  Object.keys(lex).forEach(function(k){if(Math.abs(k.length-core.length)<=2&&lev(k,core.toLowerCase())<=Math.max(1,Math.round(core.length/3)))add(k,"document",Math.min(8,lex[k]*2))});
+  if(/lat/.test(L.ocr&&L.ocr.lang||L.lang))LATIN.forEach(function(k){if(Math.abs(k.length-core.length)<=2&&lev(k,core.toLowerCase())<=Math.max(1,Math.round(core.length/3)))add(k,"Latin lexicon",3)});
+  var jobs=[];
+  if(/eng|enm/.test(L.ocr&&L.ocr.lang||L.lang)&&core.length>1&&navigator.onLine!==false){
+    if(pat.indexOf("?")>=0&&pat.replace(/\?/g,"").length>=1)jobs.push(P.getJ("https://api.datamuse.com/words?sp="+encodeURIComponent(pat)+"&max=12&md=f",864e5).then(function(r){r.forEach(function(x){var f=0;(x.tags||[]).forEach(function(t){if(t.indexOf("f:")===0)f=parseFloat(t.slice(2))});add(x.word,"dictionary",Math.min(6,Math.log10(1+f)*3))})}).catch(function(){}));
+    jobs.push(P.getJ("https://api.datamuse.com/words?sp="+encodeURIComponent(core.toLowerCase())+"&max=8&md=f",864e5).then(function(r){r.forEach(function(x){var f=0;(x.tags||[]).forEach(function(t){if(t.indexOf("f:")===0)f=parseFloat(t.slice(2))});add(x.word,"dictionary",Math.min(6,Math.log10(1+f)*3))})}).catch(function(){}));
+  }
+  return Promise.all(jobs).then(function(){return Object.keys(pool).map(function(k){return{w:parts.pre+caseLike(core,k)+parts.post,s:Math.round(Math.min(97,pool[k])),from:src[k]}}).sort(function(a,b){return b.s-a.s}).slice(0,5)});
+}
+P.selectWord=function(i,focus){L.sel=i;P.drawText();P.drawOverlay();P.editor(i);if(focus&&innerWidth>820)P.focusWord(i);var el=document.querySelector('#text [data-w="'+i+'"]');if(el&&el.scrollIntoView)el.scrollIntoView({block:"nearest",behavior:"smooth"})};
+P.editor=function(i){
+  var box=$("#wedit"),w=L.words[i];if(!w){box.classList.remove("on");box.innerHTML="";return}
+  var sc=symConf(w),core=splitP(w.orig).core,col=function(c){return c>=85?"var(--good)":c>=L.flag?"var(--mid)":"var(--bad)"};
+  box.classList.add("on");
+  box.innerHTML='<div class="hd"><b style="font-family:var(--serif);font-size:22px">'+esc(w.state==="gap"?"[...]":w.text)+'</b><span class="mono" style="font-size:11px;color:'+col(P.wconf(w))+'">'+Math.round(P.wconf(w))+'% · '+({raw:"as read",ok:"confirmed",rest:"restored",unc:"uncertain",gap:"lost"})[w.state]+'</span></div>'+
+  '<div class="lbl"><span>Letter confidence</span><span class="mono" style="font-size:10.5px;color:var(--ink3)">read as "'+esc(w.orig)+'" · '+Math.round(w.conf)+'%</span></div><div class="glyphs">'+core.split("").map(function(ch,k){var c=sc[k]||w.conf;return'<span style="border-color:'+col(c)+';color:'+col(c)+'">'+esc(ch)+"<small>"+Math.round(c)+"</small></span>"}).join("")+'</div>'+
+  '<div class="lbl"><span>Possible readings</span></div><div class="sugs" id="sugs"><div class="skel" style="height:34px;border-radius:9px"></div></div>'+
+  '<div class="row"><input class="inp" id="wIn" value="'+esc(w.state==="gap"?w.orig:w.text)+'" aria-label="Edit word" style="flex:1;min-width:120px"><button class="btn sm pri" id="wSave">'+ic("check",14)+'Save</button></div>'+
+  '<div class="row" style="margin-top:8px"><button class="btn sm" id="wOk">Confirm reading</button><button class="btn sm" id="wUnc">Uncertain</button><button class="btn sm" id="wGap">Mark lost</button><button class="btn sm ghost" id="wRev">'+ic("reset",13)+'Revert</button></div>';
+  suggest(w).then(function(list){var s=$("#sugs");if(!s||L.sel!==i)return;s.innerHTML=list.length?list.map(function(x,k){return'<button class="sug" data-sug="'+k+'"><b>'+esc(x.w)+'</b><span class="m">'+esc(x.from)+'<i><em style="width:'+x.s+'%"></em></i>'+x.s+'%</span></button>'}).join(""):'<p style="font-size:12px;color:var(--ink3);margin:0">No close readings found. Edit the word yourself or mark it as lost.</p>';
+    $$("#sugs [data-sug]").forEach(function(b){b.onclick=function(){var x=list[+b.dataset.sug];w.text=x.w;w.state="rest";w.rconf=x.s;after(i,"Restored as "+x.w+" ("+x.s+"%)")}})});
+  $("#wSave").onclick=function(){var v=$("#wIn").value.trim();if(!v)return;if(v===w.orig){w.text=v;w.state="ok"}else{w.text=v;w.state="rest";w.rconf=Math.round(Math.max(score(w,splitP(v).core),60))}after(i,"Saved")};
+  $("#wIn").onkeydown=function(e){if(e.key==="Enter")$("#wSave").click()};
+  $("#wOk").onclick=function(){w.state="ok";after(i,"Reading confirmed")};
+  $("#wUnc").onclick=function(){w.state="unc";after(i,"Marked as uncertain")};
+  $("#wGap").onclick=function(){w.state="gap";after(i,"Marked as lost")};
+  $("#wRev").onclick=function(){w.text=w.orig;w.state="raw";w.rconf=0;after(i,"Reverted")};
+};
+function after(i,msg){P.drawText();P.drawOverlay();P.stats();P.editor(i);toast(msg);L.dirty=true}
