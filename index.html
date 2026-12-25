@@ -593,3 +593,63 @@ P.views.lab=function(el){
 };
 P.views.lab.show=function(){fit()};
 P.labShown=function(){setTimeout(fit,30)};
+
+/* ---------- wiring ---------- */
+var raf=0;
+function sched(){cancelAnimationFrame(raf);raf=requestAnimationFrame(function(){clearTimeout(sched.t);sched.t=setTimeout(render,40)})}
+function wire(){
+  ["bright","contrast","gamma","flatten","clarity","sharpen"].forEach(function(k){var r=$("#r-"+k);rangeP(r);r.oninput=function(){L.p[k]=+r.value;rangeP(r);$("#o-"+k).textContent=k==="gamma"?(+r.value).toFixed(2):k==="flatten"?r.value+"%":r.value;markPre();sched()}});
+  var rr=$("#r-rot");rangeP(rr);rr.oninput=function(){L.rot=+rr.value;rangeP(rr);$("#o-rot").textContent=(+rr.value).toFixed(1)+"°";clearTimeout(rr.t);rr.t=setTimeout(function(){rebuildBase(true)},120)};
+  var rf=$("#r-flag");rangeP(rf);rf.oninput=function(){L.flag=+rf.value;rangeP(rf);$("#o-flag").textContent=rf.value;drawText();drawOverlay();stats()};
+  $("#segCh").onclick=function(e){var b=e.target.closest("[data-ch]");if(!b)return;L.p.ch=b.dataset.ch;markPre();syncUI();sched()};
+  $("#segDn").onclick=function(e){var b=e.target.closest("[data-dn]");if(!b)return;L.p.denoise=+b.dataset.dn;markPre();syncUI();sched()};
+  $("#segThr").onclick=function(e){var b=e.target.closest("[data-thr]");if(!b)return;L.p.thr=b.dataset.thr;markPre();syncUI();sched()};
+  $("#segPsm").onclick=function(e){var b=e.target.closest("[data-psm]");if(!b)return;L.psm=b.dataset.psm;syncUI()};
+  $("#segOn").onclick=function(e){var b=e.target.closest("[data-on]");if(!b)return;L.ocrOn=b.dataset.on;syncUI()};
+  $("#tAuto").onchange=function(){L.p.auto=this.checked;sched()};$("#tInv").onchange=function(){L.p.invert=this.checked;sched()};
+  $("#presets").onclick=function(e){var b=e.target.closest("[data-pre]");if(!b||!L.src)return;L.p=Object.assign({},E.DEF,PRESETS[b.dataset.pre].p);L.pre=b.dataset.pre;syncUI();render();toast(PRESETS[b.dataset.pre].name+" applied")};
+  $("#bReset").onclick=function(){L.p=Object.assign({},E.DEF);L.pre=null;syncUI();render()};
+  $("#bUp").onclick=$("#bUp2").onclick=function(){$("#file").removeAttribute("capture");$("#file").click()};
+  $("#bCam").onclick=function(){$("#file").setAttribute("capture","environment");$("#file").click()};
+  $("#file").onchange=function(){var f=this.files[0];if(f)loadFile(f);this.value=""};
+  document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-sample]");if(!b)return;var k=b.dataset.sample;loadCanvas(P.makeSample(k),P.SAMPLES[k].name,"Synthetic sample",P.SAMPLES[k].lang);if(location.hash!=="#/lab")location.hash="#/lab"});
+  var sw=$("#sw");
+  ["dragenter","dragover"].forEach(function(t){sw.addEventListener(t,function(e){e.preventDefault();$("#drop").classList.add("over")})});
+  ["dragleave","drop"].forEach(function(t){sw.addEventListener(t,function(e){e.preventDefault();$("#drop").classList.remove("over")})});
+  sw.addEventListener("drop",function(e){var f=e.dataTransfer.files[0];if(f&&/^image\//.test(f.type))loadFile(f)});
+  window.addEventListener("paste",function(e){if(P.cur!=="lab")return;var it=[].slice.call((e.clipboardData||{}).items||[]).filter(function(i){return/^image\//.test(i.type)})[0];if(it)loadFile(it.getAsFile())});
+  $("#bDeskew").onclick=function(){if(!L.src)return;var a=E.autoDeskew(L.src);L.rot=Math.max(-15,Math.min(15,a));$("#r-rot").value=L.rot;rangeP($("#r-rot"));$("#o-rot").textContent=L.rot.toFixed(1)+"°";rebuildBase(true);toast(a?"Straightened by "+a.toFixed(1)+"°":"The page is already straight")};
+  $("#bR90").onclick=function(){if(!L.src)return;L.src=E.rotate(L.src,90);L.crop=null;rebuildBase(true)};
+  $("#bCrop").onclick=function(){if(!L.src)return;L.cropMode=!L.cropMode;this.classList.toggle("on",L.cropMode);toast(L.cropMode?"Drag across the area you want to keep":"Selection cancelled")};
+  $("#bUncrop").onclick=function(){if(!L.src)return;L.crop=null;rebuildBase(true)};
+  $("#vCmp").onclick=function(){L.compare=!L.compare;this.classList.toggle("on",L.compare);$("#sw").classList.toggle("compare",L.compare);applyClip()};
+  $("#vOv").onclick=function(){L.overlay=!L.overlay;this.classList.toggle("on",L.overlay);$("#cvOver").style.display=L.overlay?"":"none"};
+  $("#vLens").onclick=function(){L.lens=!L.lens;this.classList.toggle("on",L.lens);if(!L.lens)$("#lens").style.display="none"};
+  $("#vIn").onclick=function(){zoomAt(1.3)};$("#vOut").onclick=function(){zoomAt(1/1.3)};$("#vFit").onclick=fit;
+  $("#bRead").onclick=$("#bRead2").onclick=function(){P.runOCR()};
+  $("#sLang").onchange=function(){L.lang=this.value};
+  $("#bNextF").onclick=function(){jumpFlag(1)};$("#bPrevF").onclick=function(){jumpFlag(-1)};
+  $("#bCopy").onclick=function(){var t=P.exportText("plain");if(!t){toast("Nothing to copy yet");return}(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("Transcription copied")}).catch(function(){prompt("Copy:",t)})};
+  $("#bExp").onclick=function(){P.exportDialog()};
+  $("#bSave").onclick=function(){P.saveProject()};
+  $("#bPrint").onclick=function(){if(!L.words.length){toast("Read the text first");return}window.print()};
+  $("#mseg").onclick=function(e){var b=e.target.closest("[data-m]");if(!b)return;$("#lab").dataset.m=b.dataset.m;$$("#mseg button").forEach(function(x){x.classList.toggle("on",x===b)});if(b.dataset.m==="view")setTimeout(fit,20)};
+  viewerEvents();syncUI();
+  window.addEventListener("resize",function(){if(P.cur==="lab"&&L.base)fit()});
+}
+function markPre(){L.pre=null;$$("#presets button").forEach(function(b){b.classList.remove("on")})}
+var HINTS={natural:"The page as photographed, with optional tone controls.",gray:"Brightness only. A clean starting point for reading.",red:"Red light. Reddish-brown inks and stains fade, dark ink stays.",green:"Green light. Often the sharpest detail on parchment.",blue:"Blue light. Faded iron-gall ink absorbs blue and becomes darker.",ink:"Ink separation (red minus blue). Pulls brownish undertext away from black overtext.",pseudo:"Pseudocolor: red channel in red, blue channel in cyan. Erased writing turns reddish.",pc2:"Second principal component of the colours. Isolates subtle ink differences.",pc3:"Third principal component. Sometimes reveals text invisible in every other view."};
+function syncUI(){
+  $$("#segCh button").forEach(function(b){b.classList.toggle("on",b.dataset.ch===L.p.ch)});$("#chHint").textContent=HINTS[L.p.ch];
+  $$("#segDn button").forEach(function(b){b.classList.toggle("on",+b.dataset.dn===L.p.denoise)});
+  $$("#segThr button").forEach(function(b){b.classList.toggle("on",b.dataset.thr===L.p.thr)});
+  $$("#segPsm button").forEach(function(b){b.classList.toggle("on",b.dataset.psm===L.psm)});
+  $$("#segOn button").forEach(function(b){b.classList.toggle("on",b.dataset.on===L.ocrOn)});
+  $$("#presets button").forEach(function(b){b.classList.toggle("on",b.dataset.pre===L.pre)});
+  ["bright","contrast","gamma","flatten","clarity","sharpen"].forEach(function(k){var r=$("#r-"+k);r.value=L.p[k];rangeP(r);$("#o-"+k).textContent=k==="gamma"?(+L.p[k]).toFixed(2):k==="flatten"?L.p[k]+"%":L.p[k]});
+  $("#tAuto").checked=L.p.auto;$("#tInv").checked=L.p.invert;$("#sLang").value=L.lang;
+  var to=$("#thrOpts");
+  if(L.p.thr==="manual"){to.innerHTML=slider("thrv","Threshold",5,95,1,L.p.thrv,function(v){return v+"%"});var r=$("#r-thrv");rangeP(r);r.oninput=function(){L.p.thrv=+r.value;rangeP(r);$("#o-thrv").textContent=r.value+"%";sched()}}
+  else if(L.p.thr==="adaptive"){to.innerHTML=slider("sens","Sensitivity",5,60,1,L.p.sens);var r2=$("#r-sens");rangeP(r2);r2.oninput=function(){L.p.sens=+r2.value;rangeP(r2);$("#o-sens").textContent=r2.value;sched()}}
+  else to.innerHTML='<p style="font-size:11.5px;color:var(--ink3);margin:0">'+(L.p.thr==="otsu"?"Splits ink from background at the best global level.":"Keeps every tone. Turn on binarizing when the background is uneven or before reading.")+"</p>";
+}
