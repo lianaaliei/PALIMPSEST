@@ -899,3 +899,78 @@ P.views.projects.show=function(){
     $$("#plist [data-del]").forEach(function(b){b.onclick=function(){if(confirm("Delete this project?"))P.deleteProject(b.dataset.del).then(P.views.projects.show)}});
   });
 };
+
+/* ================= ARCHIVE (Wikimedia Commons, live) ================= */
+var API="https://commons.wikimedia.org/w/api.php?format=json&origin=*&";
+var COLL=[["Palimpsests","Palimpsests"],["Archimedes Palimpsest","Archimedes Palimpsest"],["Codex Ephraemi","Codex Ephraemi"],["Syriac Sinaiticus","Syriac Sinaiticus"],["Codex Sinaiticus","Codex Sinaiticus"],["Dead Sea Scrolls","Dead Sea Scrolls"],["Gutenberg Bible","Gutenberg Bible"],["Book of Kells","Book of Kells"],["Voynich manuscript","Voynich manuscript"],["Magna Carta","Magna Carta"]];
+function strip(h){var d=document.createElement("div");d.innerHTML=h||"";return(d.textContent||"").replace(/\s+/g," ").trim()}
+function items(d){var pages=d&&d.query&&d.query.pages?Object.keys(d.query.pages).map(function(k){return d.query.pages[k]}):[];return pages.filter(function(p){var ii=p.imageinfo&&p.imageinfo[0];return ii&&/image\/(jpeg|png|tiff|webp)/.test(ii.mime||"")&&!/poster|ghost sign|street|graffit|signage|advert|wall|shop|fa\u00e7ade|facade|building|hotel|billboard|clock|urban|layered sign/i.test(p.title)}).sort(function(a,b){return(a.index||0)-(b.index||0)}).map(function(p){var ii=p.imageinfo[0],m=ii.extmetadata||{};return{title:p.title.replace(/^File:/,"").replace(/\.[a-z]+$/i,""),file:p.title,thumb:ii.thumburl,orig:ii.url,url:ii.descriptionurl,w:ii.width,h:ii.height,desc:strip((m.ImageDescription||{}).value),date:strip((m.DateTimeOriginal||{}).value).replace(/date QS:.*$/i,"").replace(/QS:.*$/,"").trim(),artist:strip((m.Artist||{}).value),lic:strip((m.LicenseShortName||{}).value),credit:strip((m.Credit||{}).value)}})}
+var II="prop=imageinfo&iiprop=url|extmetadata|size|mime&iiurlwidth=520&iiextmetadatafilter=ImageDescription|DateTimeOriginal|Artist|LicenseShortName|Credit";
+P.fetchCat=function(cat,n){return P.getJ(API+"action=query&generator=categorymembers&gcmtitle="+encodeURIComponent("Category:"+cat)+"&gcmtype=file&gcmlimit="+(n||40)+"&"+II,864e5).then(items)};
+function searchCommons(q){return P.getJ(API+"action=query&generator=search&gsrnamespace=6&gsrlimit=40&gsrsearch="+encodeURIComponent(q+" filetype:bitmap")+"&"+II,36e5).then(items)}
+var AR={cat:"Palimpsests",list:[]};
+P.views.archive=function(el){
+  el.innerHTML='<div class="wrap sec"><div class="kicker">Live from Wikimedia Commons</div><h2>Manuscript archive</h2><p class="sub">Real photographs of palimpsests, codices and scrolls. Open any page in the lab to enhance it and read it. Collections refresh automatically every day.</p>'+
+  '<form class="searchrow" id="asf"><input class="inp" id="asq" placeholder="Search manuscripts, e.g. medieval charter, papyrus, Book of Hours" aria-label="Search the archive"><button class="btn pri">'+ic("search",15)+'Search</button></form>'+
+  '<div class="chips" id="achips">'+COLL.map(function(c){return'<button class="chip'+(c[0]===AR.cat?" on":"")+'" data-cat="'+esc(c[0])+'">'+esc(c[1])+"</button>"}).join("")+'</div><div class="agrid" id="agrid"></div></div>';
+  $("#achips").onclick=function(e){var b=e.target.closest("[data-cat]");if(!b)return;AR.cat=b.dataset.cat;$$("#achips .chip").forEach(function(x){x.classList.toggle("on",x===b)});loadA(P.fetchCat(AR.cat))};
+  $("#asf").onsubmit=function(e){e.preventDefault();var q=$("#asq").value.trim();if(!q)return;$$("#achips .chip").forEach(function(x){x.classList.remove("on")});loadA(searchCommons(q))};
+  $("#agrid").onclick=function(e){var b=e.target.closest("[data-item]");if(b)showItem(AR.list[+b.dataset.item])};
+  loadA(P.fetchCat(AR.cat));
+};
+function loadA(pr){
+  var g=$("#agrid");g.innerHTML=Array.from({length:8},function(){return'<div class="acard"><div class="im skel"></div><div class="tx"><div class="skel" style="height:12px;border-radius:5px"></div><div class="skel" style="height:10px;width:60%;margin-top:8px;border-radius:5px"></div></div></div>'}).join("");
+  pr.then(function(list){AR.list=list;g.innerHTML=list.length?list.map(function(it,i){return'<button class="acard" data-item="'+i+'"><div class="im"><img loading="lazy" src="'+esc(it.thumb)+'" alt="'+esc(it.title)+'"></div><div class="tx"><h4>'+esc(it.title)+'</h4><p>'+esc(it.date||it.lic||(it.w+" × "+it.h))+"</p></div></button>"}).join(""):'<div class="card empty" style="grid-column:1/-1">Nothing found here. Try another collection or search.</div>'})
+  .catch(function(){g.innerHTML='<div class="card empty" style="grid-column:1/-1">The archive is unreachable right now. It will load automatically when you\'re back online.</div>'});
+}
+function showItem(it){
+  P.modal("Archive item",'<div class="mgrid"><div><img src="'+esc(it.thumb)+'" alt="'+esc(it.title)+'"></div><div><h3>'+esc(it.title)+'</h3><dl class="kv">'+(it.date?'<dt>Date</dt><dd>'+esc(it.date)+'</dd>':"")+(it.artist?'<dt>Author</dt><dd>'+esc(it.artist.slice(0,120))+'</dd>':"")+'<dt>Size</dt><dd class="mono">'+it.w+" × "+it.h+' px</dd>'+(it.lic?'<dt>License</dt><dd>'+esc(it.lic)+'</dd>':"")+'</dl>'+(it.desc?'<div class="desc">'+esc(it.desc.slice(0,900))+'</div>':"")+
+  '<div class="row" style="margin-top:16px"><button class="btn pri" id="aOpen">'+ic("lab",15)+'Open in lab</button><a class="btn" href="'+esc(it.url)+'" target="_blank" rel="noopener">'+ic("ext",15)+'Source</a></div></div></div>');
+  $("#aOpen").onclick=function(){var url=it.w&&it.w<=2000?it.orig:it.thumb.replace(/\/(\d+)px-/,"/2000px-");P.closeModal();P.loadURL(url,it.title,"Wikimedia Commons · "+(it.artist||"")+(it.lic?" · "+it.lic:""))};
+}
+
+/* ================= OVERVIEW ================= */
+P.views[""]=function(el){
+  el.innerHTML='<section class="hero"><div class="wrap"><div><div class="kicker">Historical text reconstruction lab</div><h1>Read what time<br>tried to <em>erase</em></h1><p class="lead">Digitize manuscripts, recover faded and overwritten writing with spectral image processing, transcribe damaged pages with OCR, and see exactly how confident every reconstructed word is.</p><div class="cta"><a class="btn pri" href="#/lab">'+ic("lab",16)+'Open the lab</a><button class="btn amber" data-sample="palimpsest">'+ic("spark",16)+'Try a palimpsest</button><a class="btn" href="#/archive">'+ic("arch",16)+'Explore the archive</a></div>'+
+  '<div class="stats"><div><b>13</b><span>SCRIPTS &amp; LANGUAGES</span></div><div><b>9</b><span>SPECTRAL VIEWS</span></div><div><b id="stArch">…</b><span>PALIMPSEST IMAGES LIVE</span></div><div><b>100%</b><span>IN YOUR BROWSER</span></div></div></div>'+
+  '<div class="holo"><canvas id="holo"></canvas><div class="hud2">SCAN · LEAF 37r · LATIN / GREEK</div><div class="hud"><span>RECONSTRUCTING</span><span>CONFIDENCE <b id="hudConf">82.0%</b></span></div></div></div></section>'+
+  '<section class="sec"><div class="wrap"><div class="kicker">What the lab does</div><h2>From damaged page to trusted text</h2><div class="feat">'+
+   card("eye","Spectral recovery","Red, green and blue channels, ink separation, pseudocolor and principal components pull hidden undertext out of a single colour photo.")+
+   card("wand","Restoration filters","Background flattening removes stains and uneven light. Local contrast, sharpening, denoising and adaptive binarizing make strokes legible.")+
+   card("scan","OCR in 13 scripts","Latin, Ancient Greek, Syriac, Hebrew, Arabic, Persian, Fraktur and more, with automatic layout analysis and word positions on the page.")+
+   card("layers","Confidence you can see","Every word and every letter is scored. Damaged words are flagged, suggested readings are ranked, and the page gets an overall reconstruction score.")+
+  '</div></div></section>'+
+  '<section class="sec"><div class="wrap"><div class="kicker">Workflow</div><h2>Four steps</h2><div class="steps">'+
+   '<div class="card"><h3>Capture</h3><p>Upload a scan, take a photo, paste an image, or open a manuscript from the live archive.</p></div>'+
+   '<div class="card"><h3>Enhance</h3><p>Pick a spectral view and preset, straighten the page and select the region you want to read.</p></div>'+
+   '<div class="card"><h3>Read</h3><p>Run OCR in the right script. Words appear on the page coloured by confidence.</p></div>'+
+   '<div class="card"><h3>Reconstruct</h3><p>Review flagged words, accept ranked readings, mark losses, then export as Leiden text, TEI XML or JSON.</p></div>'+
+  '</div></div></section>'+
+  '<section class="sec"><div class="wrap"><div class="kicker">Manuscript of the day</div><div class="card motd" id="motd"><div class="ph skel"></div><div><div class="skel" style="height:24px;width:70%;border-radius:6px"></div><div class="skel" style="height:12px;width:90%;margin-top:12px;border-radius:6px"></div></div></div></div></section>';
+  P.holo($("#holo"));
+  P.getJ(API+"action=query&prop=categoryinfo&titles=Category:Palimpsests",864e5).then(function(d){var p=d.query.pages[Object.keys(d.query.pages)[0]];var n=(p.categoryinfo||{}).files;$("#stArch").textContent=n?n.toLocaleString("en-US"):"Live"}).catch(function(){$("#stArch").textContent="Live"});
+  P.fetchCat("Palimpsests",60).then(function(list){if(!list.length)throw 0;var day=Math.floor(Date.now()/864e5),it=list[day%list.length];AR.list=AR.list.length?AR.list:list;
+    $("#motd").innerHTML='<div class="ph"><img src="'+esc(it.thumb)+'" alt="'+esc(it.title)+'"></div><div><div class="mono" style="font-size:11px;color:var(--ink3);letter-spacing:.14em">'+new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"}).toUpperCase()+'</div><h3>'+esc(it.title)+'</h3><p>'+esc((it.desc||"A palimpsest: a manuscript page that was scraped clean and written over, with traces of the older text still hidden beneath.").slice(0,260))+'</p><div class="row"><button class="btn pri" id="motdOpen">'+ic("lab",15)+'Open in lab</button><a class="btn" href="'+esc(it.url)+'" target="_blank" rel="noopener">'+ic("ext",15)+'Source</a></div></div>';
+    $("#motdOpen").onclick=function(){var url=it.w&&it.w<=2000?it.orig:it.thumb.replace(/\/(\d+)px-/,"/2000px-");P.loadURL(url,it.title,"Wikimedia Commons · "+(it.lic||""))};
+  }).catch(function(){$("#motd").innerHTML='<div class="ph" style="display:grid;place-items:center;color:var(--ink3)">'+ic("arch",40,1.4)+'</div><div><h3>The archive is offline</h3><p>Today\'s manuscript will appear as soon as you\'re connected. Meanwhile, try one of the built-in samples.</p><button class="btn amber" data-sample="letter">Open the damaged letter</button></div>'});
+};
+function card(i,t,d){return'<div class="card">'+ic(i,26,1.6)+"<h3>"+t+"</h3><p>"+d+"</p></div>"}
+
+/* ================= GUIDE ================= */
+P.views.guide=function(el){
+  el.innerHTML='<div class="wrap sec"><div class="kicker">Field guide</div><h2>How to recover a text</h2><p class="sub">Practical notes for getting the most out of damaged pages, and what the symbols in your transcription mean.</p>'+
+  '<div class="g2"><div class="card"><h3>Choosing a spectral view</h3><table class="gtable"><tr><th>View</th><th>Best for</th></tr>'+
+  [["Natural","A first look and colour reference"],["Gray","Clean pages and printed books"],["Red","Hiding reddish stains so dark ink stands out"],["Green","Fine detail on parchment"],["Blue","Faded brown iron-gall ink, which darkens in blue light"],["Ink","Separating brownish undertext from black overtext"],["Pseudo","Seeing scraped writing as a red ghost beneath the page"],["PC 2 / PC 3","Faint differences invisible in other views"]].map(function(r){return"<tr><td><b>"+r[0]+"</b></td><td>"+r[1]+"</td></tr>"}).join("")+'</table></div>'+
+  '<div class="card"><h3>Transcription symbols (Leiden conventions)</h3><table class="gtable"><tr><th>Mark</th><th>Meaning</th></tr><tr><td><code>[abc]</code></td><td>Letters lost on the page and restored by the editor</td></tr><tr><td><code>ạḅc̣</code></td><td>Letters partly visible and read with doubt</td></tr><tr><td><code>[---]</code></td><td>A loss that cannot be restored</td></tr><tr><td><code>abc</code></td><td>Letters read clearly</td></tr></table><p style="margin-top:12px">TEI export uses the matching elements: supplied, unclear and gap, with a certainty level taken from the reconstruction confidence.</p></div>'+
+  '<div class="card"><h3>Understanding confidence</h3><ul><li><b style="color:var(--good)">Green</b>: the reader is confident (85% or more).</li><li><b style="color:var(--mid)">Amber</b>: readable but uncertain.</li><li><b style="color:var(--bad)">Red</b>: below your flag threshold. Check these first.</li><li><b style="color:var(--cyan)">Cyan</b>: restored by you. Its score shows how well the restoration fits the letters that survive.</li></ul><p>The reconstruction confidence is the length-weighted average of every word: confirmed words count as 100%, restored words use their fit score and lost words count as 0%.</p></div>'+
+  '<div class="card"><h3>Photographing a manuscript</h3><ul><li>Shoot straight on, with the page filling the frame.</li><li>Use even, diffuse daylight. Avoid flash and glare on parchment.</li><li>Take one photo with raking light from the side to lift indentations.</li><li>Higher resolution helps more than any filter.</li><li>Select one column at a time before reading for the best results.</li></ul></div>'+
+  '<div class="card"><h3>Getting better OCR</h3><ul><li>Start with the OCR ready preset, then adjust Sensitivity.</li><li>Use Block layout for a single column and Sparse for scattered words.</li><li>Choose the right script. Add a second language for mixed pages.</li><li>If enhanced reading looks worse, switch Read from to Original.</li></ul></div>'+
+  '<div class="card"><h3>Privacy and updates</h3><ul><li>Images are processed entirely in your browser and never uploaded.</li><li>The reader and its script models download once and are then reused.</li><li>The archive, dictionary and reader stay current automatically, with nothing to install or maintain.</li><li>Projects are stored on this device only.</li></ul></div></div></div>';
+};
+
+/* ================= BOOT ================= */
+P.route();
+})();
+</script>
+</body>
+</html>
