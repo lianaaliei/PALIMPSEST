@@ -837,3 +837,65 @@ P.editor=function(i){
   $("#wRev").onclick=function(){w.text=w.orig;w.state="raw";w.rconf=0;after(i,"Reverted")};
 };
 function after(i,msg){P.drawText();P.drawOverlay();P.stats();P.editor(i);toast(msg);L.dirty=true}
+
+/* ================= EXPORT ================= */
+var UNDERDOT="\u0323";
+P.exportText=function(kind){
+  if(!L.words.length)return"";var out=[],cur=null,line=[];
+  L.words.forEach(function(w){if(w.line!==cur){if(line.length)out.push(line.join(" "));line=[];cur=w.line}
+    var t=w.text;if(kind==="leiden"){if(w.state==="rest"){var pp=splitP(t);t=pp.pre+"["+pp.core+"]"+pp.post}else if(w.state==="unc"){t=t.split("").map(function(c){return/[\p{L}]/u.test(c)?c+UNDERDOT:c}).join("")}else if(w.state==="gap")t="[---]"}else if(w.state==="gap")t="[...]";line.push(t)});
+  if(line.length)out.push(line.join(" "));return out.join("\n");
+};
+function xmlEsc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+function tei(){
+  var lines=[],cur=null,line=[];
+  L.words.forEach(function(w){if(w.line!==cur){if(cur!==null)lines.push(line.join(" "));line=[];cur=w.line}var t=xmlEsc(w.text);
+    if(w.state==="rest"){var cert=w.rconf>=80?"high":w.rconf>=55?"medium":"low";t='<supplied reason="lost" cert="'+cert+'">'+t+"</supplied>"}else if(w.state==="unc")t="<unclear>"+t+"</unclear>";else if(w.state==="gap")t='<gap reason="lost" extent="unknown" unit="character"/>';else if(w.state==="raw"&&w.conf<L.flag)t='<unclear cert="low">'+t+"</unclear>";line.push(t)});
+  if(line.length)lines.push(line.join(" "));
+  return'<?xml version="1.0" encoding="UTF-8"?>\n<TEI xmlns="http://www.tei-c.org/ns/1.0">\n  <teiHeader>\n    <fileDesc>\n      <titleStmt><title>'+xmlEsc(L.name||"Untitled document")+'</title></titleStmt>\n      <publicationStmt><p>Transcribed with PALIMPSEST on '+new Date().toISOString().slice(0,10)+'</p></publicationStmt>\n      <sourceDesc><p>'+xmlEsc(L.credit||"Unknown source")+'</p></sourceDesc>\n    </fileDesc>\n  </teiHeader>\n  <text>\n    <body>\n      <ab>\n'+lines.map(function(l,i){return'        <lb n="'+(i+1)+'"/>'+l}).join("\n")+'\n      </ab>\n    </body>\n  </text>\n</TEI>\n';
+}
+function dl(name,data,type){var b=data instanceof Blob?data:new Blob([data],{type:type});var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},1500)}
+function base(){return(L.name||"document").replace(/\.[a-z]+$/i,"").replace(/[^a-z0-9]+/gi,"-").toLowerCase().slice(0,50)}
+P.exportDialog=function(){
+  if(!L.base){toast("Load a document first");return}
+  var has=L.words.length;
+  P.modal("Export",'<p style="margin:0 0 14px;color:var(--ink2);font-size:14px">'+(has?"Download the transcription in the format you need, or the enhanced image.":"Read the text to unlock the transcription formats. You can already download the enhanced image.")+'</p><div class="row" style="margin-bottom:16px">'+
+  '<button class="btn" data-x="png">'+ic("dl",15)+'Enhanced image (PNG)</button>'+(has?'<button class="btn" data-x="txt">Plain text</button><button class="btn" data-x="leiden">Leiden text</button><button class="btn" data-x="tei">TEI XML</button><button class="btn" data-x="json">JSON with confidence</button>':"")+'</div>'+
+  (has?'<div class="lbl"><span>Leiden preview</span><span class="mono" style="font-size:10.5px;color:var(--ink3)">[restored] · uncertain with dots · [---] lost</span></div><div class="text" style="max-height:260px;white-space:pre-wrap;font-size:17px">'+esc(P.exportText("leiden"))+"</div>":""));
+  $$("#mBody [data-x]").forEach(function(b){b.onclick=function(){var k=b.dataset.x,n=base();
+    if(k==="png")$("#cvProc").toBlob(function(bl){dl(n+"-enhanced.png",bl)},"image/png");
+    else if(k==="txt")dl(n+".txt",P.exportText("plain"),"text/plain;charset=utf-8");
+    else if(k==="leiden")dl(n+"-leiden.txt",P.exportText("leiden"),"text/plain;charset=utf-8");
+    else if(k==="tei")dl(n+".xml",tei(),"application/xml");
+    else dl(n+".json",JSON.stringify({document:L.name,source:L.credit,language:L.ocr&&L.ocr.lang,ocrConfidence:L.ocr&&L.ocr.confidence,date:new Date().toISOString(),words:L.words.map(function(w){return{text:w.text,read:w.orig,ocrConfidence:Math.round(w.conf*10)/10,status:w.state,confidence:Math.round(P.wconf(w)*10)/10,line:w.line,bbox:w.bbox}})},null,2),"application/json");
+    toast("Downloaded")}});
+};
+
+/* ================= PROJECTS (IndexedDB) ================= */
+function db(){return new Promise(function(res,rej){var r=indexedDB.open("palimpsest",1);r.onupgradeneeded=function(){r.result.createObjectStore("projects",{keyPath:"id"})};r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}})}
+function tx(mode,fn){return db().then(function(d){return new Promise(function(res,rej){var t=d.transaction("projects",mode),s=t.objectStore("projects"),out=fn(s);t.oncomplete=function(){res(out&&out.result!==undefined?out.result:out)};t.onerror=function(){rej(t.error)}})})}
+P.saveProject=function(){
+  if(!L.src){toast("Load a document first");return}
+  var th=document.createElement("canvas"),s=Math.min(1,420/Math.max(L.base.width,L.base.height));th.width=L.base.width*s;th.height=L.base.height*s;th.getContext("2d").drawImage($("#cvProc"),0,0,th.width,th.height);
+  var id=L.projId||("p"+Date.now().toString(36));L.projId=id;
+  var rec={id:id,name:L.name,credit:L.credit,date:Date.now(),lang:L.lang,p:L.p,rot:L.rot,crop:L.crop,psm:L.psm,img:L.src.toDataURL("image/jpeg",.9),thumb:th.toDataURL("image/jpeg",.8),words:L.words,ocr:L.ocr,flag:L.flag};
+  tx("readwrite",function(st){st.put(rec)}).then(function(){toast("Project saved on this device")}).catch(function(){toast("Couldn't save. Storage may be full.")});
+};
+P.openProject=function(id){
+  tx("readonly",function(st){return st.get(id)}).then(function(rec){if(!rec)return;var im=new Image();im.onload=function(){
+    var cv=P.toCanvas(im,99999);location.hash="#/lab";
+    setTimeout(function(){P.loadCanvas(cv,rec.name,rec.credit,rec.lang);L.projId=rec.id;L.p=Object.assign({},P.E.DEF,rec.p);L.psm=rec.psm||"3";L.flag=rec.flag||70;L.rot=rec.rot||0;L.crop=rec.crop||null;
+      $("#r-flag").value=L.flag;$("#o-flag").textContent=L.flag;$("#r-rot").value=L.rot;$("#o-rot").textContent=L.rot.toFixed(1)+"\u00b0";
+      P.syncUI();P.rebuildBase(false);P.fit();L.words=rec.words||[];L.ocr=rec.ocr||null;P.drawText();P.drawOverlay();P.stats();$("#ocrInfo").textContent=L.words.length?L.words.length+" words \u00b7 saved":"Not read yet";toast("Project opened")},80)};im.src=rec.img});
+};
+P.listProjects=function(){return tx("readonly",function(st){return st.getAll()}).then(function(a){return(a||[]).sort(function(x,y){return y.date-x.date})}).catch(function(){return[]})};
+P.deleteProject=function(id){return tx("readwrite",function(st){st.delete(id)})};
+
+P.views.projects=function(el){el.innerHTML='<div class="wrap sec"><div class="kicker">Saved on this device</div><h2>Projects</h2><p class="sub">Every saved page keeps its image, enhancement settings and reconstructed transcription. Nothing leaves your device.</p><div id="plist"></div></div>';P.views.projects.show(el)};
+P.views.projects.show=function(){
+  P.listProjects().then(function(a){var el=$("#plist");if(!el)return;
+    el.innerHTML=a.length?'<div class="projs">'+a.map(function(p){var n=(p.words||[]).length,c=0,wt=0;(p.words||[]).forEach(function(w){var l=Math.max(1,w.text.length);c+=(w.state==="ok"?100:w.state==="rest"?w.rconf:w.state==="gap"?0:w.conf)*l;wt+=l});return'<div class="proj"><div class="im"><img src="'+p.thumb+'" alt=""></div><div class="tx"><h4>'+esc(p.name)+'</h4><p>'+new Date(p.date).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})+" · "+n+" words"+(wt?" · "+(c/wt).toFixed(0)+"%":"")+'</p><div class="row"><button class="btn sm pri" data-open="'+p.id+'">Open</button><button class="btn sm ghost" data-del="'+p.id+'" aria-label="Delete">'+ic("trash",14)+"</button></div></div></div>"}).join("")+"</div>":'<div class="card empty">'+ic("proj",38,1.4)+'No saved projects yet. Open a page in the lab and press Save project.<div style="margin-top:14px"><a class="btn pri" href="#/lab">Open the lab</a></div></div>';
+    $$("#plist [data-open]").forEach(function(b){b.onclick=function(){P.openProject(b.dataset.open)}});
+    $$("#plist [data-del]").forEach(function(b){b.onclick=function(){if(confirm("Delete this project?"))P.deleteProject(b.dataset.del).then(P.views.projects.show)}});
+  });
+};
