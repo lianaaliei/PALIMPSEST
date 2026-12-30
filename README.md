@@ -1,4 +1,4 @@
-# PALIMPSEST — Historical Text Reconstruction Lab
+# PALIMPSEST: Historical Text Reconstruction Lab
 
 PALIMPSEST is a browser-based lab for digitizing historical manuscripts and reading damaged text. It recovers faded and overwritten writing with spectral image processing, transcribes pages with OCR, and shows a confidence score for every word and every reconstruction.
 
